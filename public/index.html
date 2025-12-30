@@ -3,20 +3,61 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Acceso a Internet</title>
+  <title>Acceso a Internet - Museo Casa Kahlo</title>
 
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script>const API_BASE_URL = "https://api.museodesarrollo.info";</script>
+
+  <style>
+    body {
+      background-color: #f8f9fa;
+      font-family: 'Montserrat', sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+    }
+
+    .login-card {
+      max-width: 420px;
+      width: 90%;
+      background: #fff;
+      border-radius: 12px;
+      padding: 2rem 1.5rem;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+      text-align: center;
+    }
+
+    .logo-img {
+      max-width: 8rem;
+      height: auto;
+      margin-bottom: 1rem;
+    }
+
+    .btn-museo {
+      background-color: #A01B2E;
+      border: none;
+      color: white;
+      font-weight: 600;
+      text-transform: uppercase;
+      transition: background-color 0.3s ease;
+    }
+
+    .btn-museo:hover {
+      background-color: #8c1828;
+    }
+  </style>
 </head>
-<body class="bg-light d-flex justify-content-center align-items-center vh-100">
+<body>
 
-   <div class="card p-4 shadow text-center" style="max-width:400px;">
-    <img src="/venado_rojo.png" alt="Logo" class="img-fluid mb-3" style="max-width: 8rem; height: auto; margin: 0 auto;">
-    <h5 class="mb-3">Inicia sesión para acceder a Internet</h5>
+  <div class="login-card">
+    <img src="/venado_rojo.png" alt="Museo Casa Kahlo" class="img-fluid logo-img">
+    <h4 class="mb-3 text-uppercase fw-bold" style="color:#A01B2E;">Acceso a Internet portal prueba</h4>
+    <p class="mb-4 text-muted">Inicia sesión para navegar en la red del museo</p>
 
+    <!-- FORMULARIO DE LOGIN -->
     <form id="login-form">
       <div class="mb-3">
         <input type="email" id="email" class="form-control" placeholder="Correo electrónico" required>
@@ -24,76 +65,73 @@
       <div class="mb-3">
         <input type="password" id="password" class="form-control" placeholder="Contraseña" required>
       </div>
-      <button type="submit" class="btn btn-danger w-100">Entrar</button>
+      <button type="submit" class="btn btn-museo w-100 mb-3">Entrar</button>
     </form>
 
-    <div class="mt-4">
-      <div id="g_id_onload"
-        data-client_id="418513888701-ii4jt41t9iv0um2v2b1mjt037efnucae.apps.googleusercontent.com"
-        data-context="signin"
-        data-ux_mode="popup"
-        data-callback="handleGoogleResponse"
-        data-itp_support="true">
-      </div>
-      <div class="g_id_signin"
-        data-type="standard"
-        data-shape="rectangular"
-        data-theme="outline"
-        data-text="signin_with"
-        data-size="large"
-        data-logo_alignment="left">
-      </div>
+    <!-- LOGIN CON GOOGLE -->
+    <div id="g_id_onload"
+      data-client_id="418513888701-ii4jt41t9iv0um2v2b1mjt037efnucae.apps.googleusercontent.com"
+      data-context="signin"
+      data-ux_mode="popup"
+      data-callback="handleGoogleResponse"
+      data-itp_support="true">
     </div>
 
+    <div class="g_id_signin"
+      data-type="standard"
+      data-shape="rectangular"
+      data-theme="outline"
+      data-text="signin_with"
+      data-size="large"
+      data-logo_alignment="left">
+    </div>
+
+    <!-- MENSAJE DE ÉXITO -->
     <div id="mensaje-exito" class="d-none mt-4">
-      <h4 class="text-success mb-3">✅ Autenticación Exitosa</h4>
-      <p>Ya puedes hacer uso de datos...</p>
+      <h4 class="text-success mb-2">✅ Autenticación Exitosa</h4>
+      <p>Ya puedes hacer uso de la red del museo...</p>
     </div>
   </div>
 
   <script>
+    const API_BASE_URL = "https://api.museodesarrollo.info";
 
-     // ✅ 1. LEER PARÁMETROS DE ARUBA
+    // ✅ 1. LEER PARÁMETRO DE ARUBA (solo existe aruba_auth_url en Instant On)
     const params = new URLSearchParams(window.location.search);
-    const client_mac = params.get("client_mac");
-    const ap_ip = params.get("ap_ip");
-    const target_url = params.get("url");
+    const aruba_auth_url = params.get("aruba_auth_url");
 
-    // ✅ 2. Verificar que llegaron parámetros
-    console.log("MAC Cliente:", client_mac);
-    console.log("IP del AP:", ap_ip);
-    console.log("URL destino:", target_url);
+    console.log("🛰️ Aruba Auth URL:", aruba_auth_url);
 
+    // ✅ 2. Mostrar éxito y redirigir
     function mostrarExito() {
       document.getElementById("login-form").classList.add("d-none");
       document.querySelector(".g_id_signin").classList.add("d-none");
       document.getElementById("mensaje-exito").classList.remove("d-none");
 
-      //window.location.href = 'https://museocasakahlo.org';
-      
-      
+      setTimeout(() => {
+        window.location.href = "https://museocasakahlo.org";
+      }, 1500);
     }
 
-    
+    // ✅ 3. Manejar respuesta del backend
     function handleApiSuccess(res) {
-       if (res.data?.status === "OK") {
-            mostrarExito();
-
-            // ✅ Redirigir al usuario a su destino
-            setTimeout(() => {
-                window.location.href = target_url || "https://museocasakahlo.org";
-            }, 1500);
-        } else {
-            Swal.fire("Acceso denegado", "No autorizado.", "error");
-        }
+      if (res.data?.status === "OK") {
+        mostrarExito();
+      } else {
+        Swal.fire("Acceso denegado", "No autorizado.", "error");
+      }
     }
 
-    // --- LOGIN NORMAL ---
-    document.getElementById("login-form").addEventListener("submit", async function(e) {
+    // ✅ 4. LOGIN NORMAL
+    document.getElementById("login-form").addEventListener("submit", async function (e) {
       e.preventDefault();
-
       const email = document.getElementById("email").value.trim();
       const password = document.getElementById("password").value.trim();
+
+      if (!aruba_auth_url) {
+        Swal.fire("Error", "No se recibió la URL de autenticación de Aruba.", "error");
+        return;
+      }
 
       Swal.fire({
         title: "Verificando...",
@@ -103,18 +141,27 @@
       });
 
       try {
-        // En este punto, tu API DEBE RESPONDER con 'InstantOn.Acknowledge' o un 4xx/5xx
-        const res = await axios.post(`${API_BASE_URL}/usuario/loginInternet`, { email, password, client_mac, ap_ip });
+        const res = await axios.post(`${API_BASE_URL}/usuario/loginInternet`, {
+          email,
+          password,
+          aruba_auth_url
+        });
         Swal.close();
         handleApiSuccess(res);
       } catch (err) {
+        console.error(err);
         Swal.close();
         Swal.fire("Error", "No se pudo conectar con el servidor o acceso denegado.", "error");
       }
     });
 
-    // --- LOGIN CON GOOGLE ---
+    // ✅ 5. LOGIN CON GOOGLE
     async function handleGoogleResponse(response) {
+      if (!aruba_auth_url) {
+        Swal.fire("Error", "No se recibió la URL de autenticación de Aruba.", "error");
+        return;
+      }
+
       Swal.fire({
         title: "Verificando con Google...",
         allowOutsideClick: false,
@@ -123,13 +170,16 @@
       });
 
       try {
-        // En este punto, tu API DEBE RESPONDER con 'InstantOn.Acknowledge' o un 4xx/5xx
-        const res = await axios.post(`${API_BASE_URL}/usuario/loginInternet`, { id_token: response.credential, client_mac, ap_ip });
+        const res = await axios.post(`${API_BASE_URL}/usuario/loginInternet`, {
+          id_token: response.credential,
+          aruba_auth_url
+        });
         Swal.close();
         handleApiSuccess(res);
       } catch (err) {
+        console.error(err);
         Swal.close();
-        Swal.fire("Error", "Fallo la conexión con el servidor o no se pudo iniciar sesión con Google.", "error");
+        Swal.fire("Error", "No se pudo iniciar sesión con Google.", "error");
       }
     }
   </script>

@@ -1,33 +1,64 @@
+/*****************************************************
+ * IMPORTS
+ *****************************************************/
 const express = require('express');
 const multer = require('multer');
 const { parseStringPromise } = require('xml2js');
-const db = require('./config/db');
-const axios = require("axios");
-const DigestFetch = require("digest-fetch").default;
-
-
-
-const app = express();
-const upload = multer();
+const DigestFetch = require('digest-fetch').default;
+const axios = require('axios');
 const path = require('path');
 
-//servir archivos estáticos desde la carpeta "public"
-app.use(express.static(path.join(__dirname, 'public')))
+/*****************************************************
+ * APP SETUP
+ *****************************************************/
+const app = express();
+const upload = multer();
 
-// --- Configuración MinMoe ---
-const MINMOE_IP = "192.168.100.92";
-const MINMOE_USER = "admin";
-const MINMOE_PASS = "kahlo$2025";
+app.use(express.json());
+app.use(express.text({ type: ['text/*', 'application/xml', 'application/octet-stream'] }));
+app.use(upload.none());
 
-// --- Endpoint principal ---
-app.post('/enviar-qr', upload.none(), async (req, res) => {
+app.use(express.static(path.join(__dirname, 'public')));
+
+/*****************************************************
+ * CONFIG
+ *****************************************************/
+const MINMOE_IP = '192.168.100.92';
+const MINMOE_USER = 'admin';
+const MINMOE_PASS = 'kahlo$2025';
+
+// API NEGOCIO (la que ya usaban)
+const CHECKIN_API_URL = 'https://api.museodesarrollo.info/venta/checkin';
+
+/*****************************************************
+ * ENDPOINT PRINCIPAL
+ *****************************************************/
+app.post('/enviar-qr', async (req, res) => {
   try {
-    const rawData = req.body.AccessControllerEvent;
-    if (!rawData) {
-      return res.status(400).json({ ok: false, msg: "No se encontró evento en el body" });
+    console.log('------------ EVENTO NUEVO ------------');
+
+    /*********** EXTRAER EVENTO ***********/
+    let rawData = null;
+
+    if (req.body?.AccessControllerEvent) {
+      rawData = req.body.AccessControllerEvent;
+    } else if (typeof req.body === 'string') {
+      rawData = req.body;
+    } else if (typeof req.body === 'object') {
+      for (const k in req.body) {
+        if (typeof req.body[k] === 'string') {
+          rawData = req.body[k];
+          break;
+        }
+      }
     }
 
-    // Detectar si es JSON o XML 
+    if (!rawData) {
+      console.log('❌ Evento vacío');
+      return res.status(400).json({ ok: false });
+    }
+
+    /*********** PARSE ***********/
     let event;
     if (rawData.trim().startsWith('{')) {
       event = JSON.parse(rawData);
@@ -36,106 +67,107 @@ app.post('/enviar-qr', upload.none(), async (req, res) => {
     }
 
     const data = event.AccessControllerEvent || event;
-    const eventType = data.eventType;
-
-    // Ignorar heartbeats
-    if (eventType === 'HeartBeat') {
-      return res.send({ ok: true, ignored: true });
+    if (data.eventType === 'HeartBeat') {
+      return res.json({ ok: true, ignored: true });
     }
 
-    // Extraer datos del evento
-    const cardNo = data.cardNo || data.employeeNoString || data.QRString;
+    const cardNo = data.cardNo || data.QRString || data.employeeNoString;
     const serialNo = data.serialNo;
-    console.log('Número escaneado:', cardNo);
-    console.log('Serial del evento:', serialNo);
 
-    // Obtener venta + fecha_ida
-    const query = `
-            SELECT v.*, vt.fecha_ida
-            FROM venta AS v
-            INNER JOIN viajeTour AS vt ON v.viajeTour_id = vt.id
-            WHERE v.id_reservacion = ?;
-        `;
-    const [ventaResult] = await db.pool.query(query, [cardNo]);
-    if (ventaResult.length === 0) {
-      console.log("❌ QR INVALIDO no existe");
-      await validarAccesoRemoto(serialNo, "failed");
-      return res.json({ error: true, msg: "El id de reservacion no existe." });
+    if (!cardNo || !serialNo) {
+      await remoteCheck(serialNo, 'failed');
+      return res.json({ ok: false });
     }
 
-    const venta = ventaResult[0];
-    const noBoletos = parseInt(venta.no_boletos);
-    const checkinActual = venta.checkin || 0;
-    const fechaIdaTourUTC = new Date(venta.fecha_ida);
-    const now = new Date();
-    const nowCDMX = new Date(now.toLocaleString("en-US", { timeZone: "America/Mexico_City" }));
-    const fechaIdaTourCDMX = new Date(fechaIdaTourUTC.toLocaleString("en-US", { timeZone: "America/Mexico_City" }));
+    console.log('📥 QR:', cardNo);
+    console.log('🔢 Serial:', serialNo);
 
-    // VERIFICACIÓN DEL DÍA (comentada por ahora)
-    if (nowCDMX.toDateString() !== fechaIdaTourCDMX.toDateString()) {
-      console.log("❌ QR INVALIDO no corresponde la fecha");
-      await validarAccesoRemoto(serialNo, "failed");
-      return res.json({ error: true, msg: `Check-in solo permitido el día del tour (${fechaIdaTourCDMX.toLocaleDateString("es-MX")}).` });
+    /*********** VALIDAR CON API ***********/
+    let apiResponse;
+    try {
+      apiResponse = await axios.put(CHECKIN_API_URL, {
+        idReservacion: cardNo
+      }, {
+        timeout: 5000,
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'User-Agent': 'Kahlo-Torniquete-Gateway/1.0'
+        }
+      });
+    } catch (err) {
+      console.error('❌ ERROR REAL DE LA API');
+
+      console.error('➡️ message:', err.message);
+      console.error('➡️ code:', err.code);
+      console.error('➡️ config.url:', err.config?.url);
+      console.error('➡️ config.method:', err.config?.method);
+      console.error('➡️ request data:', err.config?.data);
+
+      if (err.response) {
+        console.error('➡️ STATUS:', err.response.status);
+        console.error('➡️ RESPONSE DATA:', JSON.stringify(err.response.data, null, 2));
+        console.error('➡️ HEADERS:', err.response.headers);
+      } else {
+        console.error('➡️ NO RESPONSE (network / SSL / timeout)');
+      }
+
+      await remoteCheck(serialNo, 'failed');
+      return res.json({ ok: false });
     }
 
-    if (checkinActual >= noBoletos) {
-      console.log("❌ QR INVALIDO ya se han registrado todos los boletos");
-      await validarAccesoRemoto(serialNo, "failed");
-      return res.json({ error: true, msg: `No se puede hacer checkin. Ya se han registrado ${checkinActual} de ${noBoletos} boletos comprados.` });
+    const apiData = apiResponse.data;
+
+    // ⛔ API decide
+    if (apiData.error) {
+      console.log('⛔ API rechazó:', apiData?.message);
+      await remoteCheck(serialNo, 'failed');
+      return res.json({ ok: false, msg: apiData?.message });
     }
 
-    const nuevoCheckin = checkinActual + 1;
-    // Guardar fecha actual formateada (CDMX)
-    let today = new Date();
-    let date = today.getFullYear() + '-' + (today.getMonth() + 1) + '-' + today.getDate();
-    let time = today.getHours() + ':' + today.getMinutes() + ':' + today.getSeconds();
-    let fecha = date + ' ' + time;
-    const queryUpdate = `
-            UPDATE venta
-            SET checkin = ?, updated_at = ?
-            WHERE id_reservacion = ?;
-        `;
-    await db.pool.query(queryUpdate, [nuevoCheckin, fecha, cardNo]);
+    /*********** ACCESO PERMITIDO ***********/
+    console.log('✅ API autorizó acceso');
+    await remoteCheck(serialNo, 'success');
 
-    console.log("✅ QR válido, abriendo torniquete...");
-    await validarAccesoRemoto(serialNo, "success");
-    return res.json({ error: false, msg: "Acceso permitido" });
+    return res.json({ ok: true });
 
   } catch (err) {
-    console.error('Error procesando evento:', err);
-    res.status(500).send({ ok: false, error: err.message });
+    console.error('🔥 ERROR GENERAL:', err);
+    return res.status(500).json({ ok: false });
   }
 });
 
+/*****************************************************
+ * REMOTE CHECK (RESPUESTA A MINMOE)
+ *****************************************************/
+async function remoteCheck(serialNo, result) {
+  if (!serialNo) return;
 
-// --- Función para validar acceso remoto (la del Postman) ---
-async function validarAccesoRemoto(serialNo, resultado) {
   const url = `http://${MINMOE_IP}/ISAPI/AccessControl/remoteCheck?format=json`;
+
   try {
-    const body = {
-      RemoteCheck: {
-        serialNo: Number(serialNo),
-        checkResult: resultado // "success" o "failed"
-      }
-    };
-   
     const client = new DigestFetch(MINMOE_USER, MINMOE_PASS);
 
-    const response = await client.fetch(url, {
-      method: "PUT",
-      body: JSON.stringify(body),
-      headers: { "Content-Type": "application/json" },
+    await client.fetch(url, {
+      method: 'PUT',
+      body: JSON.stringify({
+        RemoteCheck: {
+          serialNo: Number(serialNo),
+          checkResult: result // success | failed
+        }
+      }),
+      headers: { 'Content-Type': 'application/json' }
     });
 
-    const data = await response.json();
-    console.log(`📡 Validación de acceso enviada` + JSON.stringify(data, null, 2));
+    console.log(`📡 RemoteCheck → ${result}`);
   } catch (err) {
-    console.error("⚠️ Error al validar acceso remoto:", err.message);
+    console.error('⚠️ RemoteCheck error:', err.message);
   }
 }
 
-app.get('/', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+/*****************************************************
+ * START SERVER
+ *****************************************************/
+app.listen(3000, '0.0.0.0', () => {
+  console.log('🚀 Gateway MinMoe listo en puerto 3000');
 });
-
-app.listen(3000, () => console.log('Servidor corriendo en puerto 3000'));
